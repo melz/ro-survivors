@@ -520,6 +520,12 @@ function criarNucleo({ db, cfg, paginas = {}, aoCarta = () => {} }) {
       return { id: await enviarCarta(para, anexo ? 'gift' : 'notice', b.titulo, b.texto ?? '', anexo) };
     },
     'GET cartas': async () => ({ cartas: await db.all('SELECT m.id, m.user_id, u.name, m.kind, m.title, m.attach, m.at FROM mail m LEFT JOIN users u ON u.id = m.user_id ORDER BY m.at DESC LIMIT 50') }),
+    // para o gerador de itens do painel: o que cada id e (nomes e icones vem do assets/manifest.json do jogo)
+    'GET itens': async () => ({
+      equip: Object.fromEntries(DADOS_JOGO.itens.map((id) => [id, DADOS_JOGO.venda?.[id]?.[1] ?? 'equip'])),
+      cartas: DADOS_JOGO.cartas, cosmeticos: DADOS_JOGO.cosmeticos, materiais: [984, 985, 1010, 1011, 6481, 11723, 22682],
+      qualidadeMax: DADOS_JOGO.qualidadeMax, refinoMax: DADOS_JOGO.refinoMax,
+    }),
     'GET suspeitos': async () => ({
       contas: await db.all(`SELECT u.id, u.name, u.banned_until, COUNT(*) n, MAX(s.at) ultima, GROUP_CONCAT(DISTINCT s.tipo) tipos
         FROM suspeitas s JOIN users u ON u.id = s.user_id WHERE s.visto = 0 GROUP BY u.id ORDER BY n DESC, ultima DESC LIMIT 200`),

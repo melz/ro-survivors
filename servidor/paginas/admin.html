@@ -36,6 +36,13 @@
       .msg.erro { background: #fdecee; border-color: #eab0b8; }
       label { display: grid; gap: 3px; }
       .grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+      .gerador { border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: #fff; margin: 8px 0; }
+      .g-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; max-height: 260px; overflow: auto; margin-top: 8px; }
+      .g-item { display: flex; gap: 6px; align-items: center; text-align: left; font-weight: 700; padding: 4px 6px; background: var(--panel); }
+      .g-item.on { outline: 2px solid var(--blue-2); }
+      .g-item img, .g-sel img { width: 28px; height: 28px; image-rendering: pixelated; object-fit: contain; }
+      .g-item small { display: block; color: var(--muted); font-weight: 600; }
+      .g-sel { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
     </style>
   </head>
   <body>
@@ -49,12 +56,19 @@
       <div id="tela"></div>
     </main>
     <template id="t-anexo">
+      <div class="gerador">
+        <div class="linha"><b>Gerar item</b><input class="g-busca" placeholder="Buscar pelo nome ou id (ex.: Sword, Poring, Oridecon)" style="flex:1" />
+          <select class="g-filtro"><option value="">Tudo</option><option value="equip">Equipamentos</option><option value="weapon">· Armas</option><option value="armor">· Armaduras, chapéus e acessórios</option><option value="carta">Cartas</option><option value="cos">Cosméticos</option><option value="mat">Materiais</option></select></div>
+        <div class="g-lista"></div>
+        <div class="g-sel"></div>
+        <p class="muted">Escolha um item, ajuste e clique em "Pôr no anexo": ele vai para os campos abaixo. Os atributos do equipamento são sorteados pelo jogo quando o jogador recolhe, conforme a qualidade.</p>
+      </div>
       <div class="grade">
         <label>Puntos Kafra<input data-a="kafra" type="number" min="0" /></label>
         <label>Cosméticos (ids, separados por vírgula)<input data-a="cosmetics" placeholder="5451, 5452" /></label>
         <label>Cartas (id:qtd, ...)<input data-a="cards" placeholder="4001:2" /></label>
         <label>Minerais / materiais (id:qtd, ...)<input data-a="ores" placeholder="984:5" /></label>
-        <label>Equipamentos (id:qualidade 0-5, ...)<input data-a="gear" placeholder="1101:3" /></label>
+        <label>Equipamentos (id:qualidade 0-5:refino, ...)<input data-a="gear" placeholder="1101:3:7" /></label>
       </div>
     </template>
     <script>
@@ -76,7 +90,7 @@
         if (cos.length) a.cosmetics = cos;
         var c = pares(v('cards')); if (Object.keys(c).length) a.cards = c;
         var o = pares(v('ores')); if (Object.keys(o).length) a.ores = o;
-        var g = v('gear').split(',').map(function (p) { var x = p.split(':').map(function (n) { return parseInt(n, 10); }); return x[0] > 0 ? { itemId: x[0], quality: x[1] || 0 } : null; }).filter(Boolean);
+        var g = v('gear').split(',').map(function (p) { var x = p.split(':').map(function (n) { return parseInt(n, 10); }); return x[0] > 0 ? { itemId: x[0], quality: x[1] || 0, refine: x[2] || 0 } : null; }).filter(Boolean);
         if (g.length) a.gear = g;
         return Object.keys(a).length ? a : null;
       }
@@ -85,7 +99,74 @@
           '<textarea class="texto" rows="3" placeholder="Mensagem (aparece igual em todos os idiomas)"></textarea><p class="muted">Anexo (opcional; o jogador recolhe no Carteiro):</p>' +
           $('#t-anexo').innerHTML + '<div class="linha"><button class="pri enviar" data-para="' + esc(para) + '">Enviar</button></div></div>';
       }
+      // ---- gerador de itens: busca pelo nome (do assets/manifest.json do jogo) e poe no anexo da carta ----
+      var catalogoItens = null;
+      var QUAL = ['Comum', 'Incomum', 'Raro', 'Épico', 'Lendário', 'Relic'];
+      var sem = function (s) { return String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); };
+      function carregarItens() {
+        if (!catalogoItens) catalogoItens = Promise.all([api('GET', 'itens'), fetch('/assets/manifest.json').then(function (r) { return r.json(); })]).then(function (r) {
+          var d = r[0], m = r[1], lista = [], cos = {}, mat = {};
+          d.cosmeticos.forEach(function (id) { cos[id] = 1; });
+          d.materiais.forEach(function (id) { mat[id] = 1; });
+          var poe = function (id, cat, sub, info) { if (info) lista.push({ id: Number(id), cat: cat, sub: sub, nome: info.name || ('#' + id), icon: info.icon || info.image || '', busca: sem((info.name || '') + ' ' + id) }); };
+          Object.keys(d.equip).forEach(function (id) { poe(id, 'equip', d.equip[id], m.items[id]); });
+          d.cartas.forEach(function (id) { poe(id, 'carta', 'carta', m.cards[id] || m.items[id]); });
+          d.cosmeticos.forEach(function (id) { if (!d.equip[id]) poe(id, 'cos', 'cos', m.items[id]); });
+          d.materiais.forEach(function (id) { poe(id, 'mat', 'mat', m.items[id]); });
+          lista.sort(function (a, b) { return a.nome.localeCompare(b.nome); });
+          return { lista: lista, cos: cos, d: d };
+        });
+        return catalogoItens;
+      }
+      var ROT = { equip: 'Equipamento', weapon: 'Arma', armor: 'Equipamento', carta: 'Carta', cos: 'Cosmético', mat: 'Material' };
+      function ligarGerador(c) {
+        var g = $('.gerador', c);
+        if (!g || g.dataset.ok) return;
+        g.dataset.ok = 1;
+        var desenhar = function () {
+          carregarItens().then(function (cat) {
+            var q = sem($('.g-busca', g).value.trim()), f = $('.g-filtro', g).value;
+            var vis = cat.lista.filter(function (x) {
+              if (q && x.busca.indexOf(q) < 0) return false;
+              if (!f) return true;
+              if (f === 'weapon') return x.cat === 'equip' && x.sub === 'weapon';
+              if (f === 'armor') return x.cat === 'equip' && x.sub !== 'weapon';
+              return x.cat === f;
+            });
+            $('.g-lista', g).innerHTML = vis.slice(0, 200).map(function (x) {
+              return '<button type="button" class="g-item" data-id="' + x.id + '" data-cat="' + x.cat + '"><img loading="lazy" src="/assets/' + esc(x.icon) + '" alt=""><span>' + esc(x.nome) + '<small>#' + x.id + ' · ' + esc(ROT[x.sub] || ROT[x.cat]) + '</small></span></button>';
+            }).join('') + (vis.length > 200 ? '<p class="muted">Mostrando 200 de ' + vis.length + '. Refine a busca.</p>' : '') || '<p class="muted">Nada encontrado.</p>';
+          }, function (e) { $('.g-lista', g).innerHTML = '<p class="muted">Não consegui carregar a lista de itens: ' + esc(e.message) + '</p>'; });
+        };
+        $('.g-busca', g).oninput = desenhar; $('.g-filtro', g).onchange = desenhar;
+        $('.g-lista', g).onclick = function (e) {
+          var b = e.target.closest('.g-item');
+          if (!b) return;
+          g.querySelectorAll('.g-item').forEach(function (x) { x.classList.toggle('on', x === b); });
+          carregarItens().then(function (cat) {
+            var x = cat.lista.filter(function (i) { return i.id === Number(b.dataset.id) && i.cat === b.dataset.cat; })[0];
+            var h = '<img src="/assets/' + esc(x.icon) + '" alt=""><b>' + esc(x.nome) + '</b>';
+            if (x.cat === 'equip') h += ' Qualidade <select class="g-q">' + QUAL.slice(0, cat.d.qualidadeMax + 1).map(function (n, k) { return '<option value="' + k + '"' + (k === 4 ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select>' +
+              ' Refino +<input class="g-r" type="number" min="0" max="' + cat.d.refinoMax + '" value="0" style="width:60px">';
+            if (x.cat !== 'cos') h += ' Quantidade <input class="g-n" type="number" min="1" max="' + (x.cat === 'equip' ? 10 : 9999) + '" value="1" style="width:70px">';
+            if (x.cat === 'equip' && cat.cos[x.id]) h += ' <label style="display:inline-flex;gap:4px;align-items:center"><input class="g-v" type="checkbox"> só o visual (cosmético)</label>';
+            $('.g-sel', g).innerHTML = h + ' <button type="button" class="pri g-por">Pôr no anexo</button>';
+            $('.g-por', g).onclick = function () {
+              var n = Math.max(1, parseInt(($('.g-n', g) || {}).value, 10) || 1);
+              var add = function (campo, txt) { var i = $('[data-a="' + campo + '"]', c); i.value = i.value.trim() ? i.value.trim().replace(/,$/, '') + ', ' + txt : txt; };
+              if (x.cat === 'cos' || ($('.g-v', g) && $('.g-v', g).checked)) add('cosmetics', String(x.id));
+              else if (x.cat === 'equip') {
+                var q = Number($('.g-q', g).value), r = Math.min(cat.d.refinoMax, Math.max(0, parseInt($('.g-r', g).value, 10) || 0));
+                for (var k = 0; k < Math.min(n, 10); k++) add('gear', x.id + ':' + q + (r ? ':' + r : ''));
+              } else add(x.cat === 'carta' ? 'cards' : 'ores', x.id + ':' + n);
+              msg(x.nome + ' foi para o anexo.');
+            };
+          });
+        };
+        desenhar();
+      }
       function ligarCartas(depois) {
+        document.querySelectorAll('.carta').forEach(ligarGerador);
         document.querySelectorAll('.carta .enviar').forEach(function (b) {
           b.onclick = function () {
             var c = b.closest('.carta'), titulo = $('.titulo', c).value.trim();
